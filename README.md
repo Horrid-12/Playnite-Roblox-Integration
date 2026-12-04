@@ -5,6 +5,7 @@ A seamless Library Integration for [Playnite](https://playnite.link/) that impor
 ## Features
 
 - **Automatic Import:** Syncs your favorited Roblox experiences directly into your Playnite library, complete with titles, thumbnails, and descriptions.
+- **Experimental Artwork:** Attempts to import Roblox icons, covers, and background screenshots. Artwork availability and accuracy may vary because this uses Roblox's thumbnail endpoints.
 - **Multi-Account Support:** Add, store, and enable up to 5 Roblox accounts. Sync all enabled accounts at once (games are de-duplicated across accounts).
 - **Public & Cookie Modes:** Import a user's public favorites with just a username (no login required), or authenticate with a `.ROBLOSECURITY` cookie to access their favorites.
 - **Session Health Checks:** Validates each account during sync and raises a notification when a session has expired or become invalid.
@@ -61,6 +62,7 @@ If you wish to build the extension yourself:
 
 - Windows only (the playtime watcher depends on the `RobloxPlayerBeta` process and Windows-local Roblox log paths).
 - Playtime tracking depends on Roblox's internal log strings (`Joining game` / `leaveUGCGameInternal`). If Roblox changes them, session-end detection will silently fall back to watching for the process exiting.
+- Artwork import is experimental. Roblox may return missing, delayed, changed, or unavailable images.
 
 ## License
 
