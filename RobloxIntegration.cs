@@ -205,17 +205,28 @@ namespace RobloxIntegration
 
                 logger.Info($"Roblox: Found {favorites.Count} favorite game(s) for account '{account.DisplayLabel}'.");
 
-                // Step 3: Get thumbnails
+                // Step 3: Get icons and screenshots
                 var universeIds = favorites.Select(f => f.UniverseId).Distinct().ToList();
-                Dictionary<long, string> thumbnails = new Dictionary<long, string>();
+                var icons = new Dictionary<long, string>();
+                var screenshots = new Dictionary<long, string>();
                 try
                 {
-                    logger.Info($"Roblox: Fetching game thumbnails for account '{account.DisplayLabel}'...");
-                    thumbnails = apiClient.GetGameThumbnails(universeIds);
+                    logger.Info($"Roblox: Fetching game icons for account '{account.DisplayLabel}'...");
+                    icons = apiClient.GetGameThumbnails(universeIds);
                 }
                 catch (Exception ex)
                 {
-                    logger.Error(ex, $"Roblox: Failed to fetch thumbnails for account '{account.DisplayLabel}'.");
+                    logger.Error(ex, $"Roblox: Failed to fetch icons for account '{account.DisplayLabel}'.");
+                }
+
+                try
+                {
+                    logger.Info($"Roblox: Fetching game screenshots for account '{account.DisplayLabel}'...");
+                    screenshots = apiClient.GetGameScreenshots(universeIds);
+                }
+                catch (Exception ex)
+                {
+                    logger.Error(ex, $"Roblox: Failed to fetch screenshots for account '{account.DisplayLabel}'.");
                 }
 
                 // Step 4: Build GameMetadata objects (de-duplicating by GameId)
@@ -245,10 +256,17 @@ namespace RobloxIntegration
                         InstallDirectory = ""
                     };
 
-                    // Add thumbnail as icon if available
-                    if (thumbnails.ContainsKey(fav.UniverseId))
+                    // Artwork: Roblox exposes a square icon and 16:9 screenshots, but no
+                    // portrait poster. The square icon is the least-bad cover crop.
+                    if (icons.TryGetValue(fav.UniverseId, out var iconUrl))
                     {
-                        metadata.Icon = new MetadataFile(thumbnails[fav.UniverseId]);
+                        metadata.Icon = new MetadataFile(iconUrl);
+                        metadata.CoverImage = new MetadataFile(iconUrl);
+                    }
+
+                    if (screenshots.TryGetValue(fav.UniverseId, out var screenshotUrl))
+                    {
+                        metadata.BackgroundImage = new MetadataFile(screenshotUrl);
                     }
 
                     games.Add(metadata);

@@ -1,5 +1,3 @@
-using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
 using Playnite.SDK;
 using System;
 using System.Collections.Generic;
@@ -7,13 +5,43 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Threading.Tasks;
+using System.Web.Script.Serialization;
 
 namespace RobloxIntegration
 {
     public class RobloxApiClient : IDisposable
     {
         private static readonly ILogger logger = LogManager.GetLogger();
+        private static readonly JavaScriptSerializer serializer = new JavaScriptSerializer();
         private readonly HttpClient client;
+
+        // Minimal helpers for navigating the JavaScriptSerializer's dictionary/array output.
+        private static object Get(object obj, string key)
+        {
+            return obj is Dictionary<string, object> dict && dict.TryGetValue(key, out var value) ? value : null;
+        }
+
+        private static object[] AsArray(object token)
+        {
+            return token as object[];
+        }
+
+        private static string AsString(object token)
+        {
+            return token as string;
+        }
+
+        private static long AsLong(object token)
+        {
+            if (token == null) return 0;
+            try { return Convert.ToInt64(token); } catch { return 0; }
+        }
+
+        private static int AsInt(object token)
+        {
+            if (token == null) return 0;
+            try { return Convert.ToInt32(token); } catch { return 0; }
+        }
 
         public RobloxApiClient(string robloSecurityCookie)
         {
@@ -35,23 +63,22 @@ namespace RobloxIntegration
         {
             try
             {
-                var payload = new JObject
+                var payload = new Dictionary<string, object>
                 {
-                    ["usernames"] = new JArray(username),
+                    ["usernames"] = new object[] { username },
                     ["excludeBannedUsers"] = true
                 };
 
-                var content = new StringContent(payload.ToString(), System.Text.Encoding.UTF8, "application/json");
+                var content = new StringContent(serializer.Serialize(payload), System.Text.Encoding.UTF8, "application/json");
                 var response = client.PostAsync("https://users.roblox.com/v1/usernames/users", content).GetAwaiter().GetResult();
                 
                 if (response.IsSuccessStatusCode)
                 {
                     var responseBody = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
-                    var json = JObject.Parse(responseBody);
-                    var data = json["data"];
-                    if (data != null && data.HasValues)
+                    var data = AsArray(Get(serializer.DeserializeObject(responseBody), "data"));
+                    if (data != null && data.Length > 0)
                     {
-                        return data[0]["id"]?.Value<long>() ?? 0;
+                        return AsLong(Get(data[0], "id"));
                     }
                 }
             }
@@ -70,11 +97,11 @@ namespace RobloxIntegration
             try
             {
                 var response = client.GetStringAsync("https://users.roblox.com/v1/users/authenticated").GetAwaiter().GetResult();
-                var json = JObject.Parse(response);
+                var root = serializer.DeserializeObject(response);
                 return new AuthenticatedUser
                 {
-                    UserId = json["id"].Value<long>(),
-                    Username = json["name"]?.Value<string>() ?? json["displayName"]?.Value<string>() ?? "Unknown"
+                    UserId = AsLong(Get(root, "id")),
+                    Username = AsString(Get(root, "name")) ?? AsString(Get(root, "displayName")) ?? "Unknown"
                 };
             }
             catch (Exception ex)
@@ -104,19 +131,19 @@ namespace RobloxIntegration
                     }
 
                     var response = client.GetStringAsync(url).GetAwaiter().GetResult();
-                    var json = JObject.Parse(response);
-                    var dataArray = json["data"];
+                    var root = serializer.DeserializeObject(response);
+                    var dataArray = AsArray(Get(root, "data"));
 
-                    if (dataArray != null && dataArray.HasValues)
+                    if (dataArray != null)
                     {
                         foreach (var item in dataArray)
                         {
                             var fav = new FavoriteGameV2
                             {
-                                UniverseId = item["id"]?.Value<long>() ?? 0,
-                                Name = item["name"]?.Value<string>() ?? "Unknown Game",
-                                Description = item["description"]?.Value<string>() ?? "",
-                                RootPlaceId = item["rootPlace"]?["id"]?.Value<long>() ?? 0
+                                UniverseId = AsLong(Get(item, "id")),
+                                Name = AsString(Get(item, "name")) ?? "Unknown Game",
+                                Description = AsString(Get(item, "description")) ?? "",
+                                RootPlaceId = AsLong(Get(Get(item, "rootPlace"), "id"))
                             };
                             
                             if (fav.UniverseId > 0 && fav.RootPlaceId > 0)
@@ -126,7 +153,7 @@ namespace RobloxIntegration
                         }
                     }
 
-                    cursor = json["nextPageCursor"]?.Value<string>();
+                    cursor = AsString(Get(root, "nextPageCursor"));
                 }
                 while (!string.IsNullOrEmpty(cursor));
             }
@@ -156,21 +183,24 @@ namespace RobloxIntegration
                 {
                     var url = $"https://games.roblox.com/v1/games/multiget-place-details?placeIds={idsParam}";
                     var response = client.GetStringAsync(url).GetAwaiter().GetResult();
-                    var items = JArray.Parse(response);
+                    var items = AsArray(serializer.DeserializeObject(response));
 
-                    foreach (var item in items)
+                    if (items != null)
                     {
-                        var placeId = item["placeId"]?.Value<long>() ?? 0;
-                        if (placeId > 0)
+                        foreach (var item in items)
                         {
-                            result[placeId] = new PlaceDetails
+                            var placeId = AsLong(Get(item, "placeId"));
+                            if (placeId > 0)
                             {
-                                PlaceId = placeId,
-                                UniverseId = item["universeId"]?.Value<long>() ?? 0,
-                                Name = item["name"]?.Value<string>() ?? "Unknown",
-                                Description = item["description"]?.Value<string>() ?? "",
-                                SourceName = item["sourceName"]?.Value<string>() ?? ""
-                            };
+                                result[placeId] = new PlaceDetails
+                                {
+                                    PlaceId = placeId,
+                                    UniverseId = AsLong(Get(item, "universeId")),
+                                    Name = AsString(Get(item, "name")) ?? "Unknown",
+                                    Description = AsString(Get(item, "description")) ?? "",
+                                    SourceName = AsString(Get(item, "sourceName")) ?? ""
+                                };
+                            }
                         }
                     }
                 }
@@ -200,23 +230,23 @@ namespace RobloxIntegration
                 {
                     var url = $"https://games.roblox.com/v1/games?universeIds={idsParam}";
                     var response = client.GetStringAsync(url).GetAwaiter().GetResult();
-                    var json = JObject.Parse(response);
-                    var dataArray = json["data"];
+                    var root = serializer.DeserializeObject(response);
+                    var dataArray = AsArray(Get(root, "data"));
 
                     if (dataArray != null)
                     {
                         foreach (var item in dataArray)
                         {
-                            var universeId = item["id"]?.Value<long>() ?? 0;
+                            var universeId = AsLong(Get(item, "id"));
                             if (universeId > 0)
                             {
                                 result[universeId] = new GameDetails
                                 {
                                     UniverseId = universeId,
-                                    Name = item["name"]?.Value<string>() ?? "Unknown",
-                                    Description = item["description"]?.Value<string>() ?? "",
-                                    Creator = item["creator"]?["name"]?.Value<string>() ?? "",
-                                    RootPlaceId = item["rootPlaceId"]?.Value<long>() ?? 0
+                                    Name = AsString(Get(item, "name")) ?? "Unknown",
+                                    Description = AsString(Get(item, "description")) ?? "",
+                                    Creator = AsString(Get(Get(item, "creator"), "name")) ?? "",
+                                    RootPlaceId = AsLong(Get(item, "rootPlaceId"))
                                 };
                             }
                         }
@@ -248,18 +278,16 @@ namespace RobloxIntegration
                 {
                     var url = $"https://thumbnails.roblox.com/v1/games/icons?universeIds={idsParam}&size=512x512&format=Png&isCircular=false";
                     var response = client.GetStringAsync(url).GetAwaiter().GetResult();
-                    var json = JObject.Parse(response);
-                    var dataArray = json["data"];
+                    var dataArray = AsArray(Get(serializer.DeserializeObject(response), "data"));
 
                     if (dataArray != null)
                     {
                         foreach (var item in dataArray)
                         {
-                            var targetId = item["targetId"]?.Value<long>() ?? 0;
-                            var imageUrl = item["imageUrl"]?.Value<string>();
-                            var state = item["state"]?.Value<string>();
+                            var targetId = AsLong(Get(item, "targetId"));
+                            var imageUrl = AsString(Get(item, "imageUrl"));
 
-                            if (targetId > 0 && !string.IsNullOrEmpty(imageUrl) && state == "Completed")
+                            if (targetId > 0 && !string.IsNullOrEmpty(imageUrl) && AsString(Get(item, "state")) == "Completed")
                             {
                                 result[targetId] = imageUrl;
                             }
@@ -269,6 +297,58 @@ namespace RobloxIntegration
                 catch (Exception ex)
                 {
                     logger.Error(ex, $"Failed to get thumbnails for batch starting at index {i}.");
+                }
+            }
+
+            return result;
+        }
+
+        /// <summary>
+        /// Gets 16:9 screenshot URLs for given universe IDs (first completed image per game).
+        /// </summary>
+        public Dictionary<long, string> GetGameScreenshots(IEnumerable<long> universeIds)
+        {
+            var result = new Dictionary<long, string>();
+            var idList = universeIds.Where(id => id > 0).ToList();
+
+            for (int i = 0; i < idList.Count; i += 50)
+            {
+                var batch = idList.Skip(i).Take(50);
+                var idsParam = string.Join(",", batch);
+
+                try
+                {
+                    var url = $"https://thumbnails.roblox.com/v1/games/multiget/thumbnails?universeIds={idsParam}&size=768x432&format=Png&isCircular=false";
+                    var response = client.GetStringAsync(url).GetAwaiter().GetResult();
+                    var dataArray = AsArray(Get(serializer.DeserializeObject(response), "data"));
+
+                    if (dataArray != null)
+                    {
+                        foreach (var item in dataArray)
+                        {
+                            // The multiget endpoint keys results by "universeId"; tolerate "targetId" too.
+                            var targetId = AsLong(Get(item, "universeId"));
+                            if (targetId <= 0) targetId = AsLong(Get(item, "targetId"));
+                            if (targetId <= 0) continue;
+
+                            var thumbnails = AsArray(Get(item, "thumbnails"));
+                            if (thumbnails == null) continue;
+
+                            foreach (var thumb in thumbnails)
+                            {
+                                var imageUrl = AsString(Get(thumb, "imageUrl"));
+                                if (!string.IsNullOrEmpty(imageUrl) && AsString(Get(thumb, "state")) == "Completed")
+                                {
+                                    result[targetId] = imageUrl;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    logger.Error(ex, $"Failed to get screenshots for batch starting at index {i}.");
                 }
             }
 
@@ -296,29 +376,29 @@ namespace RobloxIntegration
                     }
 
                     var response = client.GetStringAsync(url).GetAwaiter().GetResult();
-                    var json = JObject.Parse(response);
-                    var data = json["data"];
+                    var root = serializer.DeserializeObject(response);
+                    var data = AsArray(Get(root, "data"));
 
-                    if (data != null && data.HasValues)
+                    if (data != null)
                     {
                         foreach (var item in data)
                         {
                             // Items are normally flat user objects; tolerate a nested "user" wrapper too.
-                            var user = item.Type == JTokenType.Object && item["user"] != null ? item["user"] : item;
-                            var id = user["id"]?.Value<long>() ?? 0;
+                            var user = Get(item, "user") ?? item;
+                            var id = AsLong(Get(user, "id"));
                             if (id <= 0) continue;
 
                             friends.Add(new RobloxFriend
                             {
                                 Id = id,
-                                Name = user["name"]?.Value<string>() ?? "",
-                                DisplayName = user["displayName"]?.Value<string>() ??
-                                              user["name"]?.Value<string>() ?? ""
+                                Name = AsString(Get(user, "name")) ?? "",
+                                DisplayName = AsString(Get(user, "displayName")) ??
+                                              AsString(Get(user, "name")) ?? ""
                             });
                         }
                     }
 
-                    cursor = json["nextPageCursor"]?.Value<string>();
+                    cursor = AsString(Get(root, "nextPageCursor"));
                 }
                 while (!string.IsNullOrEmpty(cursor));
             }
@@ -344,8 +424,8 @@ namespace RobloxIntegration
                 try
                 {
                     var batch = ids.Skip(i).Take(100).ToList();
-                    var payload = new JObject { ["userIds"] = new JArray(batch) };
-                    var content = new StringContent(payload.ToString(), System.Text.Encoding.UTF8, "application/json");
+                    var payload = new Dictionary<string, object> { ["userIds"] = batch };
+                    var content = new StringContent(serializer.Serialize(payload), System.Text.Encoding.UTF8, "application/json");
 
                     var response = client.PostAsync("https://presence.roblox.com/v1/presence/users", content)
                         .GetAwaiter().GetResult();
@@ -357,21 +437,21 @@ namespace RobloxIntegration
                     }
 
                     var body = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
-                    var presences = JObject.Parse(body)["userPresences"];
+                    var presences = AsArray(Get(serializer.DeserializeObject(body), "userPresences"));
                     if (presences == null) continue;
 
                     foreach (var item in presences)
                     {
                         var info = new UserPresenceInfo
                         {
-                            UserId = item["userId"]?.Value<long>() ?? 0,
+                            UserId = AsLong(Get(item, "userId")),
                             // 0 = Offline, 1 = Online, 2 = InGame, 3 = InStudio, 4 = Invisible
-                            PresenceType = item["userPresenceType"]?.Value<int>() ?? 0,
-                            LastLocation = item["lastLocation"]?.Value<string>() ?? "",
-                            PlaceId = item["placeId"]?.Value<long>() ?? 0,
-                            RootPlaceId = item["rootPlaceId"]?.Value<long>() ?? 0,
-                            GameId = item["gameId"]?.Value<string>() ?? "",
-                            UniverseId = item["universeId"]?.Value<long>() ?? 0
+                            PresenceType = AsInt(Get(item, "userPresenceType")),
+                            LastLocation = AsString(Get(item, "lastLocation")) ?? "",
+                            PlaceId = AsLong(Get(item, "placeId")),
+                            RootPlaceId = AsLong(Get(item, "rootPlaceId")),
+                            GameId = AsString(Get(item, "gameId")) ?? "",
+                            UniverseId = AsLong(Get(item, "universeId"))
                         };
 
                         if (info.UserId > 0)
@@ -541,10 +621,8 @@ namespace RobloxIntegration
 
         public long UniverseId { get; set; }
 
-        [Newtonsoft.Json.JsonIgnore]
         public bool IsInGame => PresenceType == 2;
 
-        [Newtonsoft.Json.JsonIgnore]
         public bool IsOnline => PresenceType == 1 || PresenceType == 2 || PresenceType == 3;
     }
 }

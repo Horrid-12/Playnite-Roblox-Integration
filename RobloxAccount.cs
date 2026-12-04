@@ -133,19 +133,16 @@ namespace RobloxIntegration
         /// <summary>
         /// Whether a cookie value is present for this account.
         /// </summary>
-        [Newtonsoft.Json.JsonIgnore]
         public bool HasCookie => !string.IsNullOrEmpty(RobloSecurityCookie);
 
         /// <summary>
         /// A short status indicator string for the UI.
         /// </summary>
-        [Newtonsoft.Json.JsonIgnore]
         public string StatusIndicator => IsSessionValid ? "✅ Valid" : "❌ Expired";
 
         /// <summary>
         /// Mode label for display.
         /// </summary>
-        [Newtonsoft.Json.JsonIgnore]
         public string ModeLabel => IsPublicMode ? "Public" : "Cookie Auth";
     }
 }
